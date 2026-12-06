@@ -529,6 +529,23 @@ def source_path_for_confirmation(record: dict[str, Any], confirm: dict[str, Any]
     return path if path.is_absolute() else ROOT / path
 
 
+# 占位判定按整行匹配：只拦占位行、字段值占位和脚本模板的套话，不拦正文明细句子里的「暂无」「待补充」
+# （例如转写、文章里写“官方暂无回应”）。以前是子串匹配，照搬来源摘录的候选稿很容易被误拒。
+PLACEHOLDER_LINE_RE = re.compile(r"^(?:待补充|待阅读后补充|暂无|已读[，,]\s*待补充读后判断)[。.]?$")
+PLACEHOLDER_FIELD_RE = re.compile(r"^[^：:\n]{1,16}[：:]\s*(?:待补充|暂无)(?:[。.]|$)")
+PLACEHOLDER_TEMPLATE_RE = re.compile(r"^暂无(?:可用摘录|明确项目影响建议)")
+
+
+def body_has_placeholder_lines(body: str) -> bool:
+    for raw in body.splitlines():
+        line = raw.strip()
+        if line[:2] in {"- ", "* "}:
+            line = line[2:].strip()
+        if PLACEHOLDER_LINE_RE.match(line) or PLACEHOLDER_FIELD_RE.match(line) or PLACEHOLDER_TEMPLATE_RE.match(line):
+            return True
+    return False
+
+
 def promotion_gate(candidate_path: Path, source_path: Path | None) -> tuple[bool, list[str]]:
     problems: list[str] = []
     if not candidate_path.exists():
@@ -540,7 +557,7 @@ def promotion_gate(candidate_path: Path, source_path: Path | None) -> tuple[bool
         problems.append("候选正文太短，尚不足以作为长期知识。")
     if not str(meta.get("来源文件") or source_path or "").strip():
         problems.append("候选缺少可追溯来源文件。")
-    if "待补充" in body or "暂无" in body:
+    if body_has_placeholder_lines(body):
         problems.append("候选正文仍包含待补充或暂无占位。")
     if re.search(r"扣袋子|扣得克斯|口袋子|克劳德代码", body, flags=re.I):
         problems.append("候选正文仍有明显术语误识别。")

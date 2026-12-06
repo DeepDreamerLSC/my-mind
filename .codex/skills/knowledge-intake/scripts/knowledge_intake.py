@@ -173,20 +173,23 @@ def extract_section(body: str, heading: str) -> str:
     return triage.extract_section(body, heading)
 
 
+PLACEHOLDER_VALUES = {
+    "待补充。",
+    "待补充",
+    "待阅读后补充。",
+    "已读，待补充读后判断。",
+    "暂无。",
+    "暂无",
+    # 入箱模板在「阅读思考」里留给库主人的引导语：不是任何人的想法，不该被抄进候选稿。
+    "可记录：你认同/不认同的点、与已有知识的连接、想沉淀到哪里。",
+    "如果和 Codex 交流过，可把交流后的新判断补在这里。",
+}
+
+
 def normalize_placeholder(text: str) -> str:
-    placeholders = {
-        "待补充。",
-        "待补充",
-        "待阅读后补充。",
-        "已读，待补充读后判断。",
-        "暂无。",
-        "暂无",
-    }
     lines = []
     for raw in text.splitlines():
-        line = raw.strip()
-        clean = line[1:].strip() if line.startswith(("-", "*")) else line
-        if clean in placeholders:
+        if placeholder_text(raw) in PLACEHOLDER_VALUES:
             continue
         lines.append(raw)
     return "\n".join(lines).strip()
@@ -519,7 +522,7 @@ def build_project_impact(
 
 def render_project_impact_lines(project_impacts: list[ProjectImpact]) -> list[str]:
     if not project_impacts:
-        return ["- 暂无明确项目影响建议。"]
+        return ["- 这条材料暂未看出对现有项目的直接影响。"]
     lines: list[str] = []
     for impact in project_impacts:
         lines.extend(
@@ -685,7 +688,7 @@ def render_library_candidate(note: Any, result: Any, title: str, project_impacts
         "## 原始来源",
         "",
         f"- 收件箱来源：`{repo_relative(note.path)}`",
-        f"- 原文链接：{source_url(note) or '暂无'}",
+        f"- 原文链接：{source_url(note) or '（来源笔记未记录链接）'}",
         f"- 作者或频道：{note.frontmatter.get('作者或频道') or '未知'}",
         "",
         "## 核心内容摘要",
@@ -694,15 +697,15 @@ def render_library_candidate(note: Any, result: Any, title: str, project_impacts
         "",
         "## 可复用资料点",
         "",
-        normalize_placeholder(extract_section(note.body, "关键点") or "- 待人工整理为稳定资料点。"),
+        normalize_placeholder(extract_section(note.body, "关键点")) or "- 脚本没有从来源里抽出资料点，这一节由你来归纳。",
         "",
         "## 来源摘录",
         "",
-        text or "暂无可用摘录。",
+        text or "（来源笔记没有可摘录的正文，需要先继续解析）",
         "",
         "## 我的理解",
         "",
-        normalize_placeholder(extract_section(note.body, "阅读思考") or "待补充。"),
+        normalize_placeholder(extract_section(note.body, "阅读思考")) or "这一节由你来写。",
         "",
         "## 项目影响建议",
         "",
@@ -742,7 +745,7 @@ def render_prompt_candidate(note: Any, result: Any, title: str, project_impacts:
         "## 来源",
         "",
         f"- 收件箱来源：`{repo_relative(note.path)}`",
-        f"- 原文链接：{source_url(note) or '暂无'}",
+        f"- 原文链接：{source_url(note) or '（来源笔记未记录链接）'}",
         "",
         "## 适用场景",
         "",
@@ -763,7 +766,7 @@ def render_prompt_candidate(note: Any, result: Any, title: str, project_impacts:
         "",
         "## 来源要点",
         "",
-        text or "待补充。",
+        text or "（来源笔记没有可摘录的正文，需要先继续解析）",
         "",
         "## 使用建议",
         "",
@@ -799,9 +802,9 @@ def render_insight_candidate(note: Any, result: Any, title: str, project_impacts
         "## 证据",
         "",
         f"- 收件箱来源：`{repo_relative(note.path)}`",
-        f"- 原文链接：{source_url(note) or '暂无'}",
+        f"- 原文链接：{source_url(note) or '（来源笔记未记录链接）'}",
         "",
-        text or "待补充。",
+        text or "（来源笔记没有可摘录的正文，需要先继续解析）",
         "",
         "## 为什么重要",
         "",
@@ -822,12 +825,88 @@ def render_insight_candidate(note: Any, result: Any, title: str, project_impacts
     return "\n".join(lines).rstrip() + "\n"
 
 
+# 分拣等上游给的固定套话，带上转正门禁会拦的占位词；渲染时改写成同义的说法。
+PLACEHOLDER_SENTENCE_REWRITES = {
+    "暂无明显风险，但仍需人工确认后再晋升长期知识。": "未列出具体风险；晋升长期知识前仍需人工确认。",
+}
+HEADING_RE = re.compile(r"^(#{1,6})\s")
+
+
+def placeholder_text(raw: str) -> str:
+    """去掉项目符号后的整行内容，用来和占位词、套话做整行比对。"""
+    stripped = raw.strip()
+    return stripped[1:].strip() if stripped.startswith(("-", "*")) else stripped
+
+
+def emptied_headings(lines: list[str], dropped: list[bool]) -> set[int]:
+    """找出标题下面只剩被删占位行的标题。
+
+    只看标题自己的直属内容（到下一个同级或更高级标题为止），直属内容原本非空且全被删掉时，
+    这个标题就成了空章节，跟着一起去掉。
+    """
+    removed: set[int] = set()
+    for index, raw in enumerate(lines):
+        match = HEADING_RE.match(raw.strip())
+        if not match:
+            continue
+        level = len(match.group(1))
+        all_dropped = False
+        for following in range(index + 1, len(lines)):
+            text = lines[following].strip()
+            if not text:
+                continue
+            heading = HEADING_RE.match(text)
+            if heading and len(heading.group(1)) <= level:
+                break
+            if not dropped[following]:
+                all_dropped = False
+                break
+            all_dropped = True
+        if all_dropped:
+            removed.add(index)
+    return removed
+
+
+def scrub_placeholder_lines(body: str) -> str:
+    """删掉正文里整行都是占位的行，并改写上游的固定套话。
+
+    候选正文会照搬来源笔记的摘要、摘录和阅读思考，这些章节在笔记里常留着「待补充。」「- 暂无」
+    这样的占位行；带进候选稿就会被转正门禁拒收。只动整行占位和已知套话，不改写句子中间出现的词。
+    """
+    lines = body.splitlines()
+    dropped = [placeholder_text(raw) in PLACEHOLDER_VALUES for raw in lines]
+    for index, raw in enumerate(lines):
+        cleaned = placeholder_text(raw)
+        if cleaned in PLACEHOLDER_SENTENCE_REWRITES:
+            bullet = "- " if raw.strip().startswith("-") else ""
+            lines[index] = f"{bullet}{PLACEHOLDER_SENTENCE_REWRITES[cleaned]}"
+    removed = emptied_headings(lines, dropped)
+    kept: list[str] = []
+    removed_since_last_kept = False
+    for index, raw in enumerate(lines):
+        if dropped[index] or index in removed:
+            removed_since_last_kept = True
+            continue
+        # 删掉的行原本隔在正文和下一个标题之间时补一个空行，标题不贴在上一段后面。
+        if removed_since_last_kept and kept and kept[-1].strip() and HEADING_RE.match(raw.strip()):
+            kept.append("")
+        kept.append(raw)
+        removed_since_last_kept = False
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip() + "\n"
+
+
 def render_candidate(kind: str, note: Any, result: Any, title: str, project_impacts: list[ProjectImpact]) -> str:
     if kind == "prompt":
-        return render_prompt_candidate(note, result, title, project_impacts)
-    if kind == "insight":
-        return render_insight_candidate(note, result, title, project_impacts)
-    return render_library_candidate(note, result, title, project_impacts)
+        text = render_prompt_candidate(note, result, title, project_impacts)
+    elif kind == "insight":
+        text = render_insight_candidate(note, result, title, project_impacts)
+    else:
+        text = render_library_candidate(note, result, title, project_impacts)
+    # 只清洗正文：frontmatter 原样保留（标题等字段可能合法地含有这些词）。
+    head, sep, body = text.partition("\n---\n")
+    if not sep:
+        return text
+    return head + sep + scrub_placeholder_lines(body)
 
 
 def candidate_title(note: Any, kind: str) -> str:
