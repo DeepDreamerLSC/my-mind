@@ -477,6 +477,8 @@ def summarize_value(note: InboxNote, text: str, destinations: list[str]) -> str:
         return "和流程设计、自动化方法或协作闭环相关，适合先进入 `20_资料库/工作流与自动化/`。"
     if note.frontmatter.get("外部转录链接"):
         return "存在可追溯转录来源，适合先整理为资料库条目，再提炼观点和事实。"
+    if note.frontmatter.get("资料类型") == "网页文章":
+        return "网页正文已抓取，适合直接读正文后判断沉淀为资料、原子笔记还是项目线索。"
     if note.frontmatter.get("内容摘录来源"):
         return "已经有公开视频转写摘录，适合先做资料库草稿和重点提取。"
     if note.platform in {"抖音", "小红书", "X"}:

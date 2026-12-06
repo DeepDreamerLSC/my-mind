@@ -420,6 +420,7 @@ def reading_excerpt(body: str, limit: int) -> str:
     add_excerpt_block(blocks, "中文摘要", first_section(body, "中文摘要"))
     add_excerpt_block(blocks, "文案摘录", first_section(body, "文案摘录"))
     add_excerpt_block(blocks, "原文摘录", first_section(body, "原文摘录"))
+    add_excerpt_block(blocks, "文章正文", first_section(body, "文章正文"))
     add_excerpt_block(blocks, "图片文字 OCR", first_section(body, "图片文字 OCR"))
     add_excerpt_block(blocks, "可提炼主题", first_section(body, "可提炼主题"))
     add_excerpt_block(blocks, "简介摘录", first_section(body, "简介摘录"))
