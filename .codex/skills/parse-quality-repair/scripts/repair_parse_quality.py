@@ -28,6 +28,10 @@ TRIAGE_SCRIPT = ROOT / ".codex/skills/inbox-triage/scripts/triage_inbox.py"
 TERMINAL_STATUSES = {"已处理", "已晋升", "已归档", "可丢弃"}
 LOW_QUALITY_VALUES = {"需核验", "需继续解析", "解析失败", "部分解析"}
 TRUNCATED_MARKERS = ("摘录已截断", "仍包含截断", "[…]", "...", "…")
+# 文章全文所在的章节名。前沿情报入箱时只存 RSS 摘要，全文是事后补进「补全正文」的；
+# 达到 FULL_TEXT_MIN_CHARS 字就算有全文，不再按「仍是 RSS 摘要」降级。
+FULL_TEXT_HEADINGS = ("补全正文", "正文", "文章正文")
+FULL_TEXT_MIN_CHARS = 500
 SECTION_HEADINGS = [
     "中文摘要",
     "摘要",
@@ -218,6 +222,15 @@ def source_excerpt(note: Note, limit: int = 3000) -> str:
     return re.sub(r"\s+", " ", text).strip()[:limit]
 
 
+def full_text_section(body: str) -> str:
+    """返回达到全文长度的文章正文章节（补全正文 / 正文 / 文章正文）；都没有时返回空串。"""
+    for heading in FULL_TEXT_HEADINGS:
+        section = extract_section(body, heading)
+        if len(section) >= FULL_TEXT_MIN_CHARS:
+            return section
+    return ""
+
+
 def has_truncated_or_summary_only_source(note: Note) -> bool:
     source_kind = str(note.frontmatter.get("内容摘录来源") or "")
     body = note.body
@@ -226,7 +239,7 @@ def has_truncated_or_summary_only_source(note: Note) -> bool:
     has_full_video = bool(extract_section(body, "视频内容摘录") and "转写摘录" in extract_section(body, "视频内容摘录"))
     has_ocr = bool(extract_section(body, "图片文字 OCR") and str(note.frontmatter.get("图片OCR字数") or "").strip())
     has_copy = len(extract_section(body, "文案摘录")) >= 180
-    has_article = len(extract_section(body, "正文") or extract_section(body, "文章正文")) >= 500
+    has_article = bool(full_text_section(body))
     has_truncated_marker = any(marker in original_excerpt for marker in TRUNCATED_MARKERS) or any(
         marker in body for marker in ("摘录已截断", "仍包含截断")
     )
@@ -310,7 +323,7 @@ def iter_notes(inbox: Path, sources: list[str], include_terminal: bool) -> list[
 def assess_blockers(note: Note, text: str) -> list[str]:
     blockers: list[str] = []
     excerpt = source_excerpt(Note(path=note.path, text=text, frontmatter=note.frontmatter, body=parse_frontmatter(text)[1]), 3000)
-    if len(excerpt) < 80:
+    if len(excerpt) < 80 and not full_text_section(note.body):
         blockers.append("正文、摘录、OCR 或转写内容过短，需要补抓或人工补充。")
     if note.parse_status in {"解析失败", "部分解析"}:
         blockers.append(f"解析状态为「{note.parse_status}」，需要补抓来源或补充正文证据。")
@@ -363,7 +376,8 @@ def repair_note(note: Note) -> RepairResult:
             actions.append("更新质量门禁说明")
     else:
         excerpt = source_excerpt(Note(path=note.path, text=updated, frontmatter=note.frontmatter, body=parse_frontmatter(updated)[1]), 3000)
-        if len(excerpt) >= 180:
+        # 摘录章节只留了导语、但正文里已补全文章全文的，同样算有可读内容。
+        if len(excerpt) >= 180 or full_text_section(parse_frontmatter(updated)[1]):
             current_meta = parse_frontmatter(updated)[0]
             final_quality = "可推送"
             final_parse_status = "已解析"
