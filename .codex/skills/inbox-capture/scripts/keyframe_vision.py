@@ -801,7 +801,10 @@ def release_vision_lock(lock_path: Path | None) -> None:
 
 
 def ensure_media(note: VisionNote) -> tuple[Path | None, str, str | None]:
-    """拿到可抽帧的媒体：缓存目录 → 按 原始链接+作品页链接 重取。返回 (路径, 来源标签, 错误)。"""
+    """拿到可抽帧的媒体：缓存目录 → 笔记里已存的视频直链 → 按 原始链接+作品页链接 重取。
+
+    返回 (路径, 来源标签, 错误)。直链优先与分段转写共用同一套逻辑：作品页被删时直链往往还能下载。
+    """
     platform = note.field("来源平台")
     content_id = segmented.media_cache_id(note)
     client = segmented.platform_client(platform)
@@ -812,12 +815,16 @@ def ensure_media(note: VisionNote) -> tuple[Path | None, str, str | None]:
     cached = find_cached_media(cache_dir)
     if cached is not None:
         return cached, "缓存媒体", None
-    media_path, fetch_error = segmented.refetch_media(
-        platform, [note.field("来源链接"), note.field("原始链接")], content_id
+    media_path, source, fetch_error = segmented.refetch_media(
+        platform,
+        [note.field("来源链接"), note.field("原始链接")],
+        content_id,
+        direct_url=segmented.direct_media_url(note),
     )
     if media_path is None:
         return None, "", fetch_error or "媒体重取失败：未知原因。"
-    return media_path, "媒体重取", None
+    label = segmented.MEDIA_SOURCE_DIRECT if source == segmented.MEDIA_SOURCE_DIRECT else "媒体重取"
+    return media_path, label, None
 
 
 def cleanup_media_cache(note: VisionNote) -> None:

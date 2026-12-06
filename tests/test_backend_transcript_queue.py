@@ -110,11 +110,44 @@ class TranscriptQueueStatsTest(unittest.TestCase):
             self.assertEqual(0, queue["failed"])
             self.assertIsNone(queue["latest_in_progress"])
             self.assertEqual([], queue["failed_items"])
+            self.assertEqual(0, queue["inactive_skipped"])
+
+    def test_notes_with_terminal_processing_status_are_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            inbox = Path(temp_dir) / "00_收件箱"
+            inbox.mkdir()
+            # 已归档的笔记即使转写状态仍是“未开始/进行中”，也不再算进转写队列。
+            write_inbox_note(inbox, "2026-11-18 抖音 - 已归档待转写", {"转写状态": "未开始", "处理状态": "已归档"})
+            write_inbox_note(inbox, "2026-11-18 抖音 - 已处理转写中", {"转写状态": "进行中", "转写覆盖": "300/2400秒", "处理状态": "已处理"})
+            write_inbox_note(inbox, "2026-11-18 抖音 - 已晋升待转写", {"转写状态": "未开始", "处理状态": "已晋升"})
+            write_inbox_note(inbox, "2026-11-18 抖音 - 可丢弃待转写", {"转写状态": "失败", "处理状态": "可丢弃"})
+            # 处理状态未终结的笔记照常入队。
+            write_inbox_note(inbox, "2026-11-18 抖音 - 待分拣待转写", {"转写状态": "未开始", "处理状态": "待分拣"})
+            write_inbox_note(inbox, "2026-11-18 抖音 - 无处理状态待转写", {"转写状态": "未开始"})
+
+            queue = self.backend.inspect_transcript_queue(inbox)
+
+            self.assertEqual(2, queue["total"])
+            self.assertEqual(2, queue["not_started"])
+            self.assertEqual(0, queue["in_progress"])
+            self.assertEqual(0, queue["failed"])
+            self.assertEqual(2, queue["pending_count"])
+            self.assertEqual(4, queue["inactive_skipped"])
+            self.assertIsNone(queue["latest_in_progress"])
+            self.assertEqual([], queue["failed_items"])
 
 
 class TranscriptQueueDashboardTest(unittest.TestCase):
     def setUp(self) -> None:
         self.backend = load_module(BACKEND, "test_transcript_queue_dashboard_backend")
+        # 隔离真实工作区：仪表盘里的“未提交改动”不应取决于跑测试时仓库干不干净。
+        patcher = mock.patch.object(
+            self.backend,
+            "inspect_git",
+            return_value={"dirty_count": 0, "entries": [], "raw_entries": [], "categories": {}, "category_samples": [], "recommended_batches": []},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_dashboard_suggests_resume_command_and_lists_risks(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -164,6 +197,21 @@ class TranscriptQueueDashboardTest(unittest.TestCase):
             self.assertNotIn("分段转写失败", dashboard)
             self.assertNotIn("运行分段转写续跑", dashboard)
             self.assertIn("- 分段转写队列：待续跑 0 条（未开始 0 / 进行中 0），已完成 1 条，失败 0 条", dashboard)
+
+    def test_dashboard_mentions_archived_notes_left_out_of_queue(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            inbox = root / "00_收件箱"
+            inbox.mkdir(parents=True)
+            write_inbox_note(inbox, "2026-11-18 抖音 - 已归档待转写", {"转写状态": "未开始", "处理状态": "已归档"})
+
+            data = self.backend.collect(make_collect_args(root))
+            dashboard = self.backend.build_dashboard(data)
+
+            self.assertEqual(0, data["transcript_queue"]["pending_count"])
+            self.assertEqual(1, data["transcript_queue"]["inactive_skipped"])
+            self.assertIn("另有 1 条处理状态已终结的笔记不进转写队列", dashboard)
+            self.assertNotIn("运行分段转写续跑", dashboard)
 
     def test_failed_only_queue_goes_to_risk_without_resume_suggestion(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

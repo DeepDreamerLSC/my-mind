@@ -75,6 +75,8 @@ SEGMENTED_TRANSCRIBE_SCRIPT = ".codex/skills/inbox-capture/scripts/segmented_tra
 TRANSCRIPT_RESUME_BUDGET_SECONDS = 900
 TRANSCRIPT_RESUME_COMMAND = f"python3 {SEGMENTED_TRANSCRIBE_SCRIPT} --budget-seconds {TRANSCRIPT_RESUME_BUDGET_SECONDS}"
 TRANSCRIPT_PENDING_STATUSES = {"未开始", "进行中"}
+# 处理状态已终结的笔记不占转写队列，口径与 segmented_transcribe.INACTIVE_NOTE_STATUSES 一致。
+INACTIVE_NOTE_STATUSES = {"已处理", "已晋升", "已归档", "可丢弃"}
 
 
 def now_datetime() -> str:
@@ -232,12 +234,17 @@ def inspect_transcript_queue(inbox: Path) -> dict[str, Any]:
     latest_in_progress: dict[str, Any] | None = None
     latest_in_progress_mtime: float | None = None
     total = 0
+    inactive_skipped = 0
     for path in sorted(inbox.glob("*.md")):
         if path.name == "目录说明.md":
             continue
         meta = parse_frontmatter(read_text(path))
         raw_status = meta.get("转写状态")
         if not raw_status:
+            continue
+        # 处理状态已终结的笔记不占转写队列（口径与 segmented_transcribe.scan_inbox 一致）。
+        if str(meta.get("处理状态") or "").strip() in INACTIVE_NOTE_STATUSES:
+            inactive_skipped += 1
             continue
         total += 1
         status = str(raw_status).strip()
@@ -261,6 +268,7 @@ def inspect_transcript_queue(inbox: Path) -> dict[str, Any]:
     pending = sum(status_counter[status] for status in TRANSCRIPT_PENDING_STATUSES)
     return {
         "total": total,
+        "inactive_skipped": inactive_skipped,
         "status": dict(status_counter),
         "not_started": status_counter.get("未开始", 0),
         "in_progress": status_counter.get("进行中", 0),
@@ -1040,6 +1048,8 @@ def build_dashboard(data: dict[str, Any]) -> str:
             f"- 已发送待反馈：{push_state.get('waiting_feedback', 0)} 条；准备冷却中：{push_state.get('cooling', 0)} 条；交付未知：{push_state.get('legacy_unknown', 0)} 条",
         ]
     )
+    if transcript_queue.get("inactive_skipped"):
+        lines.append(f"  - 另有 {transcript_queue['inactive_skipped']} 条处理状态已终结的笔记不进转写队列")
     transcript_latest = transcript_queue.get("latest_in_progress")
     if transcript_latest:
         coverage = transcript_latest.get("coverage") or "未知"

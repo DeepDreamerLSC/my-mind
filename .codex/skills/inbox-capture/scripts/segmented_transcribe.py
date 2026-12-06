@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """长视频分段转写状态机（issue #1 批次 4，设计稿子设计三）。
 
-职责：扫描收件箱中「转写状态 ∈ {未开始, 进行中}」的长视频笔记，按 VAD 语音停顿把音频
+职责：扫描收件箱中「转写状态 ∈ {未开始, 进行中} 且处理状态未终结」的长视频笔记，按 VAD 语音停顿把音频
 切成 60–180 秒转录块逐块转写，进度回写笔记（frontmatter 汇总 + 正文末尾 HTML 注释分段
 清单），支持预算断点续跑；覆盖 ≥98% 判定完成并复用 capture_link 的摘要/时间线/质量门禁。
+媒体获取顺序：缓存 → 笔记里入箱时存下的视频直链 → 按作品页链接重新解析（作品页被删时直链是唯一来源）。
 
 本脚本仅用 Python 标准库；VAD 与 faster-whisper 转写都在 ~/.cache/my-mind/faster-whisper-venv
 子进程里执行（复用 capture_link.candidate_faster_whisper_pythons 探测机制）。
@@ -82,6 +83,13 @@ STATUS_RUNNING = "进行中"
 STATUS_DONE = "已完成"
 STATUS_FAILED = "失败"
 ACTIVE_STATUSES = (STATUS_PENDING, STATUS_RUNNING)
+# 处理状态已终结的笔记不再进转写队列（与流转区的终结口径一致）：已归档的笔记不该继续占转写预算。
+INACTIVE_NOTE_STATUSES = ("已归档", "已处理", "已晋升", "可丢弃")
+# 媒体来源标签：写进运行记录，方便看出每条笔记的媒体是从哪条路拿到的。
+MEDIA_SOURCE_CACHE_WAV = "缓存音频"
+MEDIA_SOURCE_CACHE_MEDIA = "缓存媒体"
+MEDIA_SOURCE_DIRECT = "已存直链"
+MEDIA_SOURCE_REPARSE = "重新解析作品页"
 MEDIA_SUFFIXES = (".mp4", ".mp3", ".m4a", ".wav", ".mov", ".webm", ".flv", ".aac", ".ogg", ".mpga")
 SAFE_CACHE_ID_RE = re.compile(r"[0-9A-Za-z._-]+")
 
@@ -596,14 +604,48 @@ def find_cached_audio_or_media(cache_dir: Path) -> tuple[Path | None, Path | Non
     return None, max(candidates, key=lambda path: path.stat().st_size)
 
 
-def refetch_media(platform: str, urls: list[str], content_id: str) -> tuple[Path | None, str | None]:
-    """按笔记的 原始链接+作品页链接 重新解析并下载媒体到缓存目录（复用 download_media + max_bytes）。"""
+def direct_media_url(note: InboxNote) -> str:
+    """笔记 frontmatter「视频媒体链接」里入箱时存下的直链；只认 http(s)，缺失或非直链返回空串。"""
+    value = (note.field("视频媒体链接") or "").strip().strip('"')
+    return value if value.startswith(("http://", "https://")) else ""
+
+
+def refetch_media(
+    platform: str,
+    urls: list[str],
+    content_id: str,
+    *,
+    direct_url: str = "",
+) -> tuple[Path | None, str, str | None]:
+    """重新拿到媒体文件到缓存目录，顺序：已存直链 → 按作品页链接重新解析（复用 download_media + max_bytes）。
+
+    直链是入箱时解析出来、写进笔记的那一条。作品页被删或自建解析服务不可用时，直链往往仍能下载，
+    所以先试它；下载后用 ffprobe 校验，防止把 200 返回的错误页当成媒体。任何一步失败都删掉半截文件，
+    换下一条路。返回 (媒体路径, 来源标签, 错误)；来源标签写进运行记录，回落时带上直链失败的原因。
+    """
     client = platform_client(platform)
     try:
         cache_dir = client.media_cache_dir(content_id)
     except Exception as exc:  # noqa: BLE001
-        return None, f"媒体缓存目录不可用：{exc}"
+        return None, "", f"媒体缓存目录不可用：{exc}"
     attempted: list[str] = []
+    direct_failure = ""
+    if direct_url:
+        try:
+            media_path = client.download_media(
+                direct_url,
+                cache_dir,
+                max_bytes=MAX_VIDEO_BYTES,
+                filename=f"{content_id}.mp4",
+            )
+            client.ffprobe_check(media_path)
+            return media_path, MEDIA_SOURCE_DIRECT, None
+        except Exception as exc:  # noqa: BLE001 - 直链失效就回落到重新解析作品页。
+            # 下载中途断开时客户端可能留下半截文件（调用方拿不到路径），按约定文件名清掉，
+            # 免得下次被当成有效缓存媒体。
+            _remove_quietly(cache_dir / f"{content_id}.mp4")
+            direct_failure = f"{exc}"
+            attempted.append(f"已存直链 {direct_url}：{exc}")
     for url in urls:
         if not url:
             continue
@@ -627,10 +669,13 @@ def refetch_media(platform: str, urls: list[str], content_id: str) -> tuple[Path
                 max_bytes=MAX_VIDEO_BYTES,
                 filename=f"{content_id}.mp4",
             )
-            return media_path, None
+            source = MEDIA_SOURCE_REPARSE
+            if direct_failure:
+                source += f"（已存直链不可用：{direct_failure[:120]}）"
+            return media_path, source, None
         except Exception as exc:  # noqa: BLE001
             attempted.append(f"{url}：下载失败：{exc}")
-    return None, "；".join(attempted) or "笔记没有可用的作品链接用于重取媒体。"
+    return None, "", "；".join(attempted) or "笔记没有可用的作品链接用于重取媒体。"
 
 
 def run_ffmpeg_extract(media_path: Path, wav_path: Path) -> str | None:
@@ -726,10 +771,10 @@ def cut_block_audio(wav_path: Path, start: int, end: int, output_path: Path) -> 
     return None
 
 
-def ensure_audio_note(note: InboxNote) -> tuple[Path | None, float, str | None]:
-    """拿到可切的 16k wav：缓存 wav → 缓存媒体抽音频 → 按 原始链接+作品页链接 重取再抽。
+def ensure_audio_note(note: InboxNote) -> tuple[Path | None, float, str | None, str]:
+    """拿到可切的 16k wav：缓存 wav → 缓存媒体抽音频 → 已存直链 / 按 原始链接+作品页链接 重取再抽。
 
-    返回 (wav 路径, 重取媒体的 ffprobe 时长秒（缓存命中时为 0）, 错误)。
+    返回 (wav 路径, 重取媒体的 ffprobe 时长秒（缓存命中时为 0）, 错误, 媒体来源标签)。
     """
     platform = note.field("来源平台")
     content_id = media_cache_id(note)
@@ -737,30 +782,35 @@ def ensure_audio_note(note: InboxNote) -> tuple[Path | None, float, str | None]:
     try:
         cache_dir = client.media_cache_dir(content_id)
     except Exception as exc:  # noqa: BLE001
-        return None, 0.0, f"媒体缓存目录不可用：{exc}"
+        return None, 0.0, f"媒体缓存目录不可用：{exc}", ""
 
     cached_wav, cached_media = find_cached_audio_or_media(cache_dir)
     if cached_wav is not None:
-        return cached_wav, 0.0, None
+        return cached_wav, 0.0, None, MEDIA_SOURCE_CACHE_WAV
     if cached_media is not None:
         error = run_ffmpeg_extract(cached_media, cache_dir / AUDIO_WAV_NAME)
         if error is None:
-            return cache_dir / AUDIO_WAV_NAME, 0.0, None
+            return cache_dir / AUDIO_WAV_NAME, 0.0, None, MEDIA_SOURCE_CACHE_MEDIA
 
-    media_path, fetch_error = refetch_media(platform, [note.field("来源链接"), note.field("原始链接")], content_id)
+    media_path, media_source, fetch_error = refetch_media(
+        platform,
+        [note.field("来源链接"), note.field("原始链接")],
+        content_id,
+        direct_url=direct_media_url(note),
+    )
     if media_path is None:
-        return None, 0.0, fetch_error or "媒体重取失败：未知原因。"
+        return None, 0.0, fetch_error or "媒体重取失败：未知原因。", ""
     wav_path = cache_dir / AUDIO_WAV_NAME
     error = run_ffmpeg_extract(media_path, wav_path)
     if error is not None:
-        return None, 0.0, error
+        return None, 0.0, error, media_source
     duration = 0.0
     try:
         probe = client.ffprobe_check(media_path)
         duration = float(probe.get("duration_seconds") or 0)
     except Exception:  # noqa: BLE001 - 时长仅用于跳过区间解释，探测失败不阻断。
         duration = 0.0
-    return wav_path, duration, None
+    return wav_path, duration, None, media_source
 
 
 # ---------------------------------------------------------------------------
@@ -1040,6 +1090,7 @@ class NoteRunResult:
     zero_progress: bool = False
     remark: str = ""
     error: str = ""
+    media_source: str = ""  # 媒体从哪条路拿到（缓存音频/缓存媒体/已存直链/重新解析作品页…），写进运行记录
 
 
 def coverage_seconds(state: dict[str, Any]) -> tuple[float, float]:
@@ -1243,9 +1294,10 @@ def _process_note_locked(
 
     # 1) 媒体与音频（缓存优先，丢失重取）。
     try:
-        wav_path, probed_duration, audio_error = ensure_audio_note(note)
+        wav_path, probed_duration, audio_error, media_source = ensure_audio_note(note)
     except Exception as exc:  # noqa: BLE001 - 平台不支持/缓存目录异常等按媒体失败处理。
-        wav_path, probed_duration, audio_error = None, 0.0, f"{exc}"
+        wav_path, probed_duration, audio_error, media_source = None, 0.0, f"{exc}", ""
+    result.media_source = media_source
     if audio_error or wav_path is None:
         _mark_failed(note, state, f"媒体重取失败：{audio_error or '未获得可用音频'}", result)
         note.save()
@@ -1394,7 +1446,11 @@ def _record_zero_progress(note: InboxNote, state: dict[str, Any] | None, reason:
 
 
 def scan_inbox(inbox: Path, max_notes: int) -> list[Path]:
-    """按文件名时间序扫描收件箱中 转写状态 ∈ {未开始, 进行中} 的笔记，最多 max_notes 条。"""
+    """按文件名时间序扫描收件箱中「转写状态 ∈ {未开始, 进行中} 且处理状态未终结」的笔记，最多 max_notes 条。
+
+    已归档、已处理、已晋升、可丢弃的笔记不进队列：去向已定，再花转写预算没有意义。
+    显式 `--note` 指定的笔记不受此限。
+    """
     if not inbox.is_dir():
         return []
     selected: list[Path] = []
@@ -1405,9 +1461,24 @@ def scan_inbox(inbox: Path, max_notes: int) -> list[Path]:
             note = InboxNote(path)
         except (OSError, UnicodeDecodeError):
             continue
-        if note.field("转写状态") in ACTIVE_STATUSES:
+        if note.field("转写状态") in ACTIVE_STATUSES and note.field("处理状态") not in INACTIVE_NOTE_STATUSES:
             selected.append(path)
     return selected
+
+
+def count_inactive_pending(inbox: Path) -> int:
+    """转写状态仍活跃、但处理状态已终结而被扫描跳过的笔记数（dry-run 时提示用）。"""
+    if not inbox.is_dir():
+        return 0
+    count = 0
+    for path in sorted(inbox.glob("*.md")):
+        try:
+            note = InboxNote(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if note.field("转写状态") in ACTIVE_STATUSES and note.field("处理状态") in INACTIVE_NOTE_STATUSES:
+            count += 1
+    return count
 
 
 def _unique_path(directory: Path, filename: str) -> Path:
@@ -1466,6 +1537,7 @@ def write_run_record(
                 f"- 转写状态：{item.status or '未知'}",
                 f"- 转写覆盖：{coverage_text(item.done_seconds, total)}（{percent}）",
                 f"- 本次完成块数：{item.completed_blocks}",
+                *([f"- 媒体来源：{item.media_source}"] if item.media_source else []),
                 f"- 备注：{item.remark or '无'}",
                 "",
             ]
@@ -1540,6 +1612,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"分段转写 dry-run：候选 {len(candidates)} 条笔记（不执行转写、不写任何文件）")
             for path in candidates:
                 print(_describe_dry_run(path))
+            if not args.note:
+                skipped = count_inactive_pending(DEFAULT_INBOX)
+                if skipped:
+                    print(f"已跳过 {skipped} 条处理状态已终结（已归档/已处理等）的笔记，它们不再进转写队列。")
             return 0
 
         deadline = started + max(0, args.budget_seconds)

@@ -91,6 +91,8 @@ def write_note(
     remark: str = "长视频分段转写已排队，等待后台总控续跑。",
     comment: str = "",
     extra_body: str = "",
+    media_link: str = "",
+    process_status: str = "",
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     if platform == "抖音":
@@ -120,6 +122,8 @@ def write_note(
         f"原始链接: {original_url}",
         f"内容编号: {content_id}",
         "时长: 30:00",
+        *([f'视频媒体链接: "{media_link}"'] if media_link else []),
+        *([f"处理状态: {process_status}"] if process_status else []),
         f"转写状态: {status}",
         f"转写覆盖: {coverage}",
         f"转写备注: {remark}",
@@ -187,6 +191,9 @@ class FakePlatformClient:
         self.root = Path(self.temp.name)
         self.parse_error = parse_error
         self.fail_download = fail_download
+        # fail_urls：只对这些地址下载失败（模拟已过期的直链）；probe_error：ffprobe 校验抛错（模拟 200 返回的错误页）。
+        self.fail_urls: set[str] = set()
+        self.probe_error: Exception | None = None
         self.parsed: list[str] = []
         self.downloaded: list[tuple[str, int, str]] = []
         self.cleaned: list[str] = []
@@ -211,7 +218,10 @@ class FakePlatformClient:
         return {"下载地址": [XHS_MEDIA_URL]}
 
     def download_media(self, url: str, dest_dir: Path, max_bytes: int = 0, *, filename: str = "", **_kwargs) -> Path:
-        if self.fail_download:
+        if self.fail_download or url in self.fail_urls:
+            # 模拟网络中断留下的半截文件：真实客户端在连接中断时可能来不及清理。
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            (dest_dir / (filename or "media.bin")).write_bytes(b"trunc")
             raise RuntimeError("媒体下载失败：HTTP 403 没有访问权限")
         self.downloaded.append((url, int(max_bytes), filename or ""))
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -221,6 +231,8 @@ class FakePlatformClient:
 
     def ffprobe_check(self, path: Path) -> dict:
         self.probes.append(path)
+        if self.probe_error is not None:
+            raise self.probe_error
         return {"format_name": "mp4", "duration_seconds": 1820.0, "size_bytes": 1024}
 
     def cleanup_media(self, content_id: str) -> str:
@@ -447,7 +459,7 @@ class SegmentedProcessingTest(unittest.TestCase):
             stack.enter_context(mock.patch.object(self.seg, "xhs_client", fake_xhs))
         if patch_audio:
             mocks["audio"] = stack.enter_context(
-                mock.patch.object(self.seg, "ensure_audio_note", return_value=(self.wav, 500.0, None))
+                mock.patch.object(self.seg, "ensure_audio_note", return_value=(self.wav, 500.0, None, "缓存音频"))
             )
         mocks["vad"] = stack.enter_context(
             mock.patch.object(self.seg, "run_vad", return_value=(intervals, 500.0, None))
@@ -929,6 +941,101 @@ class SegmentedMediaRefetchTest(unittest.TestCase):
         self.assertIn("转写状态: 失败", raw)
         self.assertIn("媒体重取失败", raw)
 
+    def _run_with_client(self, path: Path, fake_client: FakePlatformClient, *, client_attr: str) -> int:
+        self._patch_common()
+        with mock.patch.object(self.seg, client_attr, fake_client), mock.patch.object(
+            self.seg,
+            "run_ffmpeg_extract",
+            side_effect=lambda _media, wav: (wav.parent.mkdir(parents=True, exist_ok=True), wav.write_bytes(b"RIFF-direct" * 8), None)[-1],
+        ):
+            return self.seg.main(["--note", str(path), "--budget-seconds", "900"])
+
+    def test_saved_direct_link_is_used_before_reparsing(self) -> None:
+        """作品页已被删除、自建解析服务必然失败时，用笔记入箱时存下的视频直链取到媒体。"""
+        note_id = "6a602b6e000000000f017afe"
+        direct = "http://sns-bak-v1.xhscdn.test/stream/1/110/258/abc_258.mp4"
+        fake_client = FakePlatformClient(parse_error=RuntimeError("自建 XHS-Downloader 服务返回失败消息（HTTP 200）：获取小红书作品数据失败。"))
+        self.addCleanup(fake_client.cleanup)
+        path = write_note(self.inbox, "2026-08-06 小红书 - 来源已删.md", platform="小红书", content_id=note_id, media_link=direct)
+
+        rc = self._run_with_client(path, fake_client, client_attr="xhs_client")
+
+        self.assertEqual(0, rc)
+        self.assertEqual([(direct, 1024 * 1024 * 1024, f"{note_id}.mp4")], fake_client.downloaded)
+        self.assertEqual([], fake_client.parsed)  # 直链成功，不必再解析作品页。
+        self.assertEqual(2, len(fake_client.probes))  # 直链下载后校验一次，取到媒体后量时长一次。
+        self.assertIn("转写状态: 已完成", path.read_text(encoding="utf-8"))
+        record = next(self.records.glob("分段转写-*.md")).read_text(encoding="utf-8")
+        self.assertIn("- 媒体来源：已存直链", record)
+
+    def test_expired_direct_link_falls_back_to_reparsing(self) -> None:
+        direct = "https://cdn.douyin.test/expired/7704156396664769811.mp4"
+        fake_client = FakePlatformClient()
+        fake_client.fail_urls.add(direct)
+        self.addCleanup(fake_client.cleanup)
+        path = write_note(self.inbox, "2026-11-17 抖音 - 直链过期.md", media_link=direct)
+
+        rc = self._run_with_client(path, fake_client, client_attr="dtk_client")
+
+        self.assertEqual(0, rc)
+        self.assertIn("转写状态: 已完成", path.read_text(encoding="utf-8"))
+        self.assertEqual([(MEDIA_URL, 1024 * 1024 * 1024, "7704156396664769811.mp4")], fake_client.downloaded)
+        self.assertEqual(["https://www.douyin.com/video/7704156396664769811"], fake_client.parsed)
+        # 直链失败留下的半截文件被回落下载的媒体覆盖，不会残留成缓存媒体。
+        cached = fake_client.media_cache_dir("7704156396664769811") / "7704156396664769811.mp4"
+        self.assertEqual(b"fake-media-bytes", cached.read_bytes())
+        record = next(self.records.glob("分段转写-*.md")).read_text(encoding="utf-8")
+        self.assertIn("- 媒体来源：重新解析作品页（已存直链不可用：", record)  # 运行记录说明直链先失败过。
+        self.assertIn("HTTP 403", record)
+
+    def test_direct_link_returning_non_media_is_rejected(self) -> None:
+        """直链返回 200 但内容不是媒体（如错误页）：ffprobe 校验拦下，回落到重新解析。"""
+        direct = "https://sns-webpic.xhscdn.test/error-page.mp4"
+        fake_client = FakePlatformClient()
+        fake_client.probe_error = RuntimeError("ffprobe 返回码 1：Invalid data found when processing input")
+        self.addCleanup(fake_client.cleanup)
+        note_id = "65a1b2c3000000001203a1b2"
+        path = write_note(self.inbox, "2026-11-18 小红书 - 直链错误页.md", platform="小红书", content_id=note_id, media_link=direct)
+
+        rc = self._run_with_client(path, fake_client, client_attr="xhs_client")
+
+        self.assertEqual(0, rc)
+        self.assertIn("转写状态: 已完成", path.read_text(encoding="utf-8"))
+        size = 1024 * 1024 * 1024
+        self.assertEqual([(direct, size, f"{note_id}.mp4"), (XHS_MEDIA_URL, size, f"{note_id}.mp4")], fake_client.downloaded)
+        self.assertEqual(["https://www.xiaohongshu.com/explore/" + note_id], fake_client.parsed)
+        cached = fake_client.media_cache_dir(note_id) / f"{note_id}.mp4"
+        self.assertEqual(b"fake-media-bytes", cached.read_bytes())
+
+    def test_direct_link_and_page_both_unavailable_reports_both_attempts(self) -> None:
+        direct = "https://sns-webpic.xhscdn.test/gone.mp4"
+        fake_client = FakePlatformClient(parse_error=RuntimeError("提取小红书作品链接失败。"))
+        fake_client.fail_urls.add(direct)
+        self.addCleanup(fake_client.cleanup)
+        path = write_note(self.inbox, "2026-11-18 小红书 - 全部失效.md", platform="小红书", media_link=direct)
+
+        rc = self._run_with_client(path, fake_client, client_attr="xhs_client")
+
+        self.assertEqual(0, rc)
+        raw = path.read_text(encoding="utf-8")
+        self.assertIn("转写状态: 失败", raw)
+        self.assertIn("媒体重取失败", raw)
+        self.assertIn("已存直链 " + direct, raw)  # 失败原因里说明直链也试过。
+        self.assertIn("提取小红书作品链接失败", raw)
+        # 直链失败留下的半截文件被清掉，不会残留成缓存媒体。
+        self.assertEqual([], list((fake_client.root / "7704156396664769811").glob("*.mp4")))
+
+    def test_non_http_media_link_is_ignored(self) -> None:
+        fake_client = FakePlatformClient()
+        self.addCleanup(fake_client.cleanup)
+        path = write_note(self.inbox, "2026-11-17 抖音 - 无直链.md", media_link="不适用（纯视频）")
+
+        rc = self._run_with_client(path, fake_client, client_attr="dtk_client")
+
+        self.assertEqual(0, rc)
+        self.assertEqual([(MEDIA_URL, 1024 * 1024 * 1024, "7704156396664769811.mp4")], fake_client.downloaded)
+        self.assertEqual(["https://www.douyin.com/video/7704156396664769811"], fake_client.parsed)
+
 
 class SegmentedCliTest(unittest.TestCase):
     @classmethod
@@ -956,7 +1063,7 @@ class SegmentedCliTest(unittest.TestCase):
             fake_xhs = FakePlatformClient()
             self.addCleanup(fake_xhs.cleanup)
             stack.enter_context(mock.patch.object(self.seg, "xhs_client", fake_xhs))
-        stack.enter_context(mock.patch.object(self.seg, "ensure_audio_note", return_value=(self.wav, 500.0, None)))
+        stack.enter_context(mock.patch.object(self.seg, "ensure_audio_note", return_value=(self.wav, 500.0, None, "缓存音频")))
         stack.enter_context(mock.patch.object(self.seg, "run_vad", return_value=([(0, 120), (130, 250)], 260.0, None)))
         stack.enter_context(mock.patch.object(self.seg, "cut_block_audio", return_value=None))
         counter = {"n": 0}
@@ -1053,6 +1160,54 @@ class SegmentedCliTest(unittest.TestCase):
             [path.name for path in selected],
         )
         self.assertEqual([self.inbox / "2026-11-17 抖音 - A.md"], self.seg.scan_inbox(self.inbox, 1))
+
+    def test_scan_inbox_skips_notes_with_terminal_processing_status(self) -> None:
+        """处理状态已终结（已归档/已处理/已晋升/可丢弃）的笔记不进转写队列，其余照常。"""
+        write_note(self.inbox, "2026-11-17 抖音 - 待分拣.md", process_status="待分拣")
+        write_note(self.inbox, "2026-11-17 抖音 - 已分拣.md", process_status="已分拣")
+        write_note(self.inbox, "2026-11-17 抖音 - 已归档.md", process_status="已归档")
+        write_note(self.inbox, "2026-11-17 抖音 - 已处理.md", process_status="已处理")
+        write_note(self.inbox, "2026-11-17 抖音 - 已晋升.md", process_status="已晋升")
+        write_note(self.inbox, "2026-11-17 抖音 - 可丢弃.md", process_status="可丢弃")
+
+        selected = self.seg.scan_inbox(self.inbox, 10)
+
+        self.assertEqual(
+            ["2026-11-17 抖音 - 已分拣.md", "2026-11-17 抖音 - 待分拣.md"],  # 按文件名排序。
+            [path.name for path in selected],
+        )
+        self.assertEqual(4, self.seg.count_inactive_pending(self.inbox))
+
+    def test_dry_run_reports_archived_notes_left_out_of_queue(self) -> None:
+        archived = write_note(self.inbox, "2026-11-17 抖音 - 已归档.md", status="进行中", coverage="300/2400秒", process_status="已归档")
+        before = archived.read_text(encoding="utf-8")
+        write_note(self.inbox, "2026-11-18 抖音 - 待转写.md")
+        transcribe = self._patch_processing()
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            rc = self.seg.main(["--dry-run"])
+
+        self.assertEqual(0, rc)
+        transcribe.assert_not_called()
+        self.assertEqual(before, archived.read_text(encoding="utf-8"))
+        self.assertIn("候选 1 条笔记", stdout.getvalue())
+        self.assertIn("待转写.md", stdout.getvalue())
+        self.assertNotIn("已归档.md", stdout.getvalue())
+        self.assertIn("已跳过 1 条处理状态已终结", stdout.getvalue())
+
+    def test_scan_runs_only_active_notes_end_to_end(self) -> None:
+        note_archived = write_note(self.inbox, "2026-11-17 抖音 - 已归档.md", process_status="已归档")
+        note_active = write_note(self.inbox, "2026-11-17 抖音 - 已分拣.md", process_status="已分拣")
+        transcribe = self._patch_processing(clock=make_clock(step=0.5))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            rc = self.seg.main(["--max-notes", "10", "--budget-seconds", "900"])
+
+        self.assertEqual(0, rc)
+        self.assertIn("转写状态: 已完成", note_active.read_text(encoding="utf-8"))
+        self.assertIn("转写状态: 未开始", note_archived.read_text(encoding="utf-8"))
+        self.assertNotIn("my-mind:transcript-segments", note_archived.read_text(encoding="utf-8"))
+        self.assertIn("处理 1 条笔记", stdout.getvalue())
 
     def test_scan_inbox_skips_non_utf8_note_without_crash(self) -> None:
         """M6 ③：非 UTF-8 编码的收件箱笔记被跳过，不拖垮整轮扫描。"""
