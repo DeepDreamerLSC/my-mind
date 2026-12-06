@@ -18,6 +18,7 @@ First version:
 - When `yt-dlp` exposes YouTube subtitle URLs, fetch and parse the selected subtitle track to collect source, language, format, segment count, and estimated word count. Do not write subtitle text into the note by default.
 - For public 抖音 share links, resolve the short link and parse the mobile public page for title/copy, author, publish date, duration, cover, public media URL, content ID, and interaction counts when available.
 - For public 小红书 share links, resolve the short link and parse the public note page/initial state for title, note copy, author, publish date, cover, note ID, image count, image URLs, and interaction counts when available.
+- For ordinary web pages that `yt-dlp` does not recognise (blogs, news, columns, documentation), fetch the public page and extract the article body into `## 文章正文`, labelled `资料类型: 网页文章`. Body text under 120 characters is treated as "no body found": the note keeps the title and metadata as a partial capture with the reason.
 - For public 小红书 image notes, run local PP-OCRv5 text OCR by default on the first exposed public images, using BOS as the model source and Apple Vision only as fallback. Use `--no-image-ocr` only when the frontdesk path must avoid OCR entirely. Use `--image-ocr-backend paddleocr-vl` only for后台文档解析实验, because PaddleOCR-VL is a heavy document-parsing VLM.
 - For public short video links whose media/audio URL is exposed by the platform page or `yt-dlp`, extract audio with `ffmpeg` by default, transcribe with an available backend, normalize transcription output to Simplified Chinese, apply a small glossary for common AI/product terms such as Codex, OpenAI, Skill, Prompt, and PPT, then write a content summary, key points, full timeline excerpt, and full transcription excerpt. Use `--no-extract-content` only when the frontdesk path must skip video transcription.
 - Write a Chinese Markdown inbox note.
@@ -96,6 +97,7 @@ If a video note has empty `内容摘录来源`, tell the user it is “已入箱
 ## Notes
 
 - `yt-dlp` works best for YouTube and many public video pages. 抖音、小红书 may fail through `yt-dlp`, so this skill uses public HTML fallback parsing for basic note metadata before recording a failure.
+- Web article extraction is a simplified readability pass over the public HTML (`web_article.py`, standard library only, no login or cookies). It keeps paragraphs, headings, lists, quotes, code blocks and tables, records up to 32 body image links without running OCR, and does not reach paywalled or login-gated text. A few site slogans may survive at the start or end of the body; check against the original before promoting. List and home pages are not treated as articles.
 - When an official transcript source is discovered, keep the source URL and structured metadata, then let later整理/萃取 produce summaries and key points instead of copying the full transcript.
 - When subtitles are parsed, keep only metadata and counts in the inbox note. Later整理/萃取 should produce original summaries rather than storing verbatim subtitle text.
 - 抖音/小红书公开页字段会随平台页面结构变化而波动；若公开页不暴露字段，保留链接和失败说明，不使用登录态或 cookie。

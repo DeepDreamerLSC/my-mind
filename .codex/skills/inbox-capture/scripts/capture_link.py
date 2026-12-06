@@ -39,6 +39,17 @@ try:
 except Exception:  # noqa: BLE001 - 模块缺失时保持可运行，小红书链路在解析说明里记录降级。
     xhs_client = None  # type: ignore[assignment]
 
+# 普通网页正文抓取（同目录独立模块，仅标准库）；缺失时 yt-dlp 不认识的链接退回旧行为（只留失败占位）。
+try:
+    import web_article
+except Exception:  # noqa: BLE001 - 模块缺失时保持可运行，网页文章链路在解析说明里记录降级。
+    web_article = None  # type: ignore[assignment]
+
+# 网页文章的门槛沿用 web_article 模块里的定义：抓到多少字算有正文、算完整正文，以及最多保留多少字。
+WEB_ARTICLE_MIN_CHARS = int(getattr(web_article, "MIN_TEXT_CHARS", 120))
+WEB_ARTICLE_SHORT_CHARS = int(getattr(web_article, "SHORT_TEXT_CHARS", 500))
+WEB_ARTICLE_MAX_CHARS = int(getattr(web_article, "MAX_TEXT_CHARS", 30000))
+
 
 ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_INBOX = ROOT / "00_收件箱"
@@ -5392,10 +5403,17 @@ def assess_content_quality(
     external_transcript: dict[str, Any] | None,
     work_type: str = "",
     vision_status: str = "",
+    article_chars: int = -1,
 ) -> tuple[str, str]:
     """Return a coarse quality gate for downstream triage and frontdesk push."""
     if parse_status == "解析失败":
         return "需继续解析", "基础解析失败，只保留了链接和失败原因；不应进入前台阅读推送。"
+    if article_chars >= 0:  # 网页文章：只看抓到的正文够不够。
+        if article_chars < WEB_ARTICLE_MIN_CHARS:
+            return "需继续解析", "网页正文未能提取（可能需要登录、是纯前端渲染或被访问限制拦截），只有标题和元信息；不应进入前台阅读推送。"
+        if article_chars < WEB_ARTICLE_SHORT_CHARS:
+            return "需核验", "网页正文偏短，可能只抓到导语或片段；沉淀前需要对照原文补全。"
+        return "可推送", "网页正文已抓取，可进入分拣和前台阅读候选。"
 
     has_content_extract = bool(content_extract and intish(content_extract.get("word_count")) >= 120)
     has_image_ocr = bool(image_ocr and intish(image_ocr.get("word_count")) >= 80)
@@ -5473,7 +5491,13 @@ def assess_content_quality(
 def build_note(url: str, info: dict[str, Any] | None, error: str | None, reading_status: str = "已读") -> tuple[str, str]:
     info = info or {}
     platform = guess_platform(url, info)
-    material_type = "社媒链接" if platform in {"抖音", "小红书", "X", "TikTok"} else "视频链接"
+    # yt-dlp 不认识的链接由 web_article 兜底：抓到正文才算「网页文章」，否则仍按视频链接处理（未取得视频或正文）。
+    is_article = info.get("material_kind") == "article"
+    article_text = str(info.get("article_text") or "") if is_article else ""
+    article_chars = int(info.get("article_chars") or 0) if is_article else 0
+    material_type = (
+        "社媒链接" if platform in {"抖音", "小红书", "X", "TikTok"} else "网页文章" if is_article else "视频链接"
+    )
     title = first_non_empty(info, ["title", "fulltitle", "alt_title"]) or "未命名链接"
     author = first_non_empty(info, ["uploader", "channel", "creator", "artist", "display_id"])
     author_url = first_non_empty(info, ["author_url", "channel_url", "uploader_url"])
@@ -5549,7 +5573,10 @@ def build_note(url: str, info: dict[str, Any] | None, error: str | None, reading
         youtube_subtitle=youtube_subtitle,
         external_transcript=external_transcript,
         work_type=work_type,
+        article_chars=article_chars if is_article else -1,
     )
+    if not is_article and info.get("web_body_note") and content_quality != "可推送":
+        quality_gate = f"{info['web_body_note']}不应进入前台阅读推送。"
 
     filename = sanitize_filename_part(f"{now_date()} {platform} - {title}") + ".md"
     work_type_frontmatter = (
@@ -5605,9 +5632,9 @@ def build_note(url: str, info: dict[str, Any] | None, error: str | None, reading
         yaml_field("外部转录来源", (external_transcript or {}).get("source", "")),
         yaml_field("字幕来源", (youtube_subtitle or {}).get("source", "")),
         yaml_field("字幕语言", (youtube_subtitle or {}).get("language", "")),
-        yaml_field("内容摘录来源", (content_extract or {}).get("source", "")),
-        yaml_field("内容摘录后端", (content_extract or {}).get("backend", "")),
-        yaml_field("内容摘录字数", (content_extract or {}).get("word_count", "")),
+        yaml_field("内容摘录来源", (content_extract or {}).get("source", "") or ("网页正文" if is_article else "")),
+        yaml_field("内容摘录后端", (content_extract or {}).get("backend", "") or ("网页正文抓取" if is_article else "")),
+        yaml_field("内容摘录字数", (content_extract or {}).get("word_count", "") or (article_chars if is_article else "")),
         yaml_field("图片OCR来源", (image_ocr or {}).get("source", "")),
         yaml_field("图片OCR后端", (image_ocr or {}).get("backend", "")),
         yaml_field("图片OCR模型", (image_ocr or {}).get("model", "")),
@@ -5694,6 +5721,27 @@ def build_note(url: str, info: dict[str, Any] | None, error: str | None, reading
 
     excerpt_heading = "文案摘录" if platform in {"抖音", "小红书", "X", "TikTok"} else "简介摘录"
     body.extend(["", f"## {excerpt_heading}", "", description or "暂无。"])
+
+    if article_text:
+        body.extend(
+            [
+                "",
+                "## 文章正文",
+                "",
+                "- 来源：网页正文抓取",
+                f"- 抓取时间：{now_datetime()}",
+                f"- 正文字数：{article_chars}",
+                *(
+                    [f"- 说明：原文超过 {WEB_ARTICLE_MAX_CHARS} 字，这里只保留前面一部分，完整内容见原文链接。"]
+                    if info.get("article_truncated")
+                    else []
+                ),
+                "",
+                "说明：这里保存的是从网页提取的正文，已去掉导航、评论等页面框架，排版做过简化；沉淀前需要对照原文核验关键事实。",
+                "",
+                article_text,
+            ]
+        )
 
     if image_ocr:
         items = image_ocr.get("items") if isinstance(image_ocr.get("items"), list) else []
@@ -5831,19 +5879,32 @@ def build_note(url: str, info: dict[str, Any] | None, error: str | None, reading
     else:
         body.append("- 暂无")
 
-    body.extend(["", "## 字幕可用性", ""])
-    body.append("### 手动字幕")
-    if subtitles:
-        body.extend(f"- {lang}" for lang in subtitles)
-    else:
-        body.append("- 未发现")
-    body.append("")
-    body.append("### 自动字幕")
-    if automatic_captions:
-        body.extend(f"- {lang}" for lang in automatic_captions)
-    else:
-        body.append("- 未发现")
+    if not is_article:  # 网页文章没有字幕这一说，不写这个视频专用小节。
+        body.extend(["", "## 字幕可用性", ""])
+        body.append("### 手动字幕")
+        if subtitles:
+            body.extend(f"- {lang}" for lang in subtitles)
+        else:
+            body.append("- 未发现")
+        body.append("")
+        body.append("### 自动字幕")
+        if automatic_captions:
+            body.extend(f"- {lang}" for lang in automatic_captions)
+        else:
+            body.append("- 未发现")
 
+    if is_article:
+        next_steps = [
+            "- 正文已抓取，直接读正文后判断是否进入资料库。",
+            "- 引用前对照原文核验关键事实和数字。",
+            "- 如果与项目相关，再萃取到项目上下文、任务清单或问题清单。",
+        ]
+    else:
+        next_steps = [
+            "- 判断是否需要进入资料库。",
+            "- 如果有字幕或后续转写，再进行摘要、关键观点和待验证事实提取。",
+            "- 如果与项目相关，再萃取到项目上下文、任务清单或问题清单。",
+        ]
     body.extend(
         [
             "",
@@ -5863,9 +5924,7 @@ def build_note(url: str, info: dict[str, Any] | None, error: str | None, reading
             "",
             "## 后续处理建议",
             "",
-            "- 判断是否需要进入资料库。",
-            "- 如果有字幕或后续转写，再进行摘要、关键观点和待验证事实提取。",
-            "- 如果与项目相关，再萃取到项目上下文、任务清单或问题清单。",
+            *next_steps,
             "",
             "## 原始链接",
             "",
@@ -5887,6 +5946,52 @@ def unique_path(directory: Path, filename: str) -> Path:
         if not candidate.exists():
             return candidate
         index += 1
+
+
+def join_errors(*parts: str) -> str:
+    return "\n\n".join(part for part in parts if part)
+
+
+def web_article_fallback(url: str, error: str | None) -> tuple[dict[str, Any] | None, str | None]:
+    """yt-dlp 解析失败的链接按普通网页重试，整理成与 yt-dlp 结果同形的 info。
+
+    抓到正文时按「网页文章」入箱（解析状态回到已解析）；只取到标题和元信息时保留为部分解析，
+    并在解析说明里写明 yt-dlp 的失败原因和正文未取到的原因。
+    """
+    if web_article is None:
+        return None, join_errors(error, "网页正文抓取模块缺失，未尝试抓取正文。")
+    article, article_error = web_article.fetch_article(url)
+    if article is None:
+        return None, join_errors(error, f"网页正文抓取失败：{article_error}")
+    info: dict[str, Any] = {
+        "title": article.get("title", ""),
+        "description": article.get("description", ""),
+        "uploader": article.get("author", ""),
+        "upload_date": article.get("published", ""),
+        "thumbnail": article.get("thumbnail", ""),
+        "webpage_url": article.get("final_url") or url,
+        "original_url": url,
+        "extractor_key": "网页正文",
+        "parse_tool": "网页正文抓取",
+    }
+    yt_dlp_error = f"yt-dlp 解析失败：{error}" if error else ""
+    chars = int(article.get("chars") or 0)
+    if article.get("structured") and not article.get("is_video_page") and chars >= WEB_ARTICLE_MIN_CHARS:
+        info.update(
+            material_kind="article",
+            article_text=article.get("text", ""),
+            article_chars=chars,
+            article_truncated=bool(article.get("truncated")),
+            image_urls=article.get("images", []),
+        )
+        info["parse_notice"] = join_errors(yt_dlp_error, "已改用网页正文抓取补充正文。")
+        return info, None
+    if article.get("is_video_page"):
+        reason = "视频页面未取得视频或字幕，只保留了标题和元信息。"
+    else:
+        reason = f"只取到标题和元信息，正文未取到（提取到 {chars} 字，可能需要登录、是纯前端渲染、访问受限，或这个页面本身不是文章）。"
+    info["web_body_note"] = reason  # 质量门禁用网页的说法，而不是视频那句“尚未转写”。
+    return info, join_errors(yt_dlp_error, f"网页正文抓取：{reason}")
 
 
 def capture_url(
@@ -5953,6 +6058,9 @@ def capture_url(
         elif platform == "小红书" and not dry_run:
             # 解析链第二级：公开页失败/图片列表不全/视频需要媒体时用自建 XHS-Downloader 服务兜底。
             info, error = xiaohongshu_xhs_fallback(url, info, error)
+    if info is None and guess_platform(url) not in {"YouTube", "抖音", "小红书"}:
+        # 解析链兜底：yt-dlp 不认识的链接按普通网页抓正文（博客、新闻、专栏等）。
+        info, error = web_article_fallback(url, error)
 
     douyin_cache_id = ""
     xhs_cache_id = ""
@@ -5981,7 +6089,8 @@ def capture_url(
             )
         if image_ocr and info and not dry_run and guess_platform(url, info) == "小红书":
             attach_image_ocr(info, max_images=max_ocr_images, backend=image_ocr_backend)
-        extract_allowed = should_extract_content(info, extract_content_mode)
+        # 网页文章没有可转写的媒体，即使显式要求提取内容也不走转写。
+        extract_allowed = should_extract_content(info, extract_content_mode) and (info or {}).get("material_kind") != "article"
         if is_douyin and info is not None and not douyin_transcription_allowed(info):
             if extract_allowed and not first_non_empty(info, ["content_extract_error"]):
                 if str(info.get("work_type") or "") == "图文":
