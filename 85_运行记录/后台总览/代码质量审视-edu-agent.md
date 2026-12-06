@@ -3,7 +3,7 @@
 记录类型: 代码质量审视
 项目: edu-agent
 项目键: edu-agent
-生成时间: 2026-09-28 20:34:26 +0800
+生成时间: 2026-12-06 18:00:38 +0800
 审视模型建议: gpt-5.4 / xhigh
 质量等级: 红色
 建议动作: 后端变更至少运行相关单测或接口 smoke；前端变更至少运行 lint/build 或目标页面 smoke。
@@ -16,8 +16,8 @@
 - 质量等级：红色
 - 结论：先停下来做质量门禁和拆批，再继续新增功能。
 - 近期 commit：5
-- 工作区路径：1339
-- Diff 行数：721+ / 430288-
+- 工作区路径：1631
+- Diff 行数：721+ / 547683-
 - 自动修复：否
 - 自动提交：否
 
@@ -27,8 +27,9 @@
 
 ## 主要风险
 
-- 变更范围较大：1339 个路径，721+/430288- 行，review 容易漏掉行为回归。
+- 变更范围较大：1631 个路径，721+/547683- 行，review 容易漏掉行为回归。
 - 配置或环境相关文件有变化，需要确认没有真实凭证、生产地址或本地私有路径。
+- 运行记录或 artifact 与代码同处工作区，不能把运行状态当作代码质量证据。
 
 ## AI 代码味道
 
@@ -46,26 +47,35 @@
 
 ## 建议分批
 
-- 当前无需强制拆批；如果准备提交，仍先确认代码、文档、运行状态边界。
+- 运行记录/样例证据单独提交或归档，代码批次只保留必要源码和测试。
 
 ## 需要确认
 
-- 代码变更是否回应了最新决策审视，而不是绕开它：`85_运行记录/决策审视-edu-agent-2026-09-28-2034.md`
+- 代码变更是否回应了最新决策审视，而不是绕开它：`85_运行记录/决策审视-edu-agent-2026-12-06-1800.md`
 
 ## 变更分类
 
 - 后端代码：1327 项
-- 其他：6 项
+- 运行产物：291 项
+- 其他：7 项
 - 配置：5 项
 - 脚本：1 项
 
 ## Diff 统计
 
+- `artifacts/question-ingestion/source-index/example-pdf-operator-source-index-20260729/source_index.json`：0+ / 49735-
+- `artifacts/small-lecturer/question-image-m0-silver24-20260902-r6-postfix/report.json`：0+ / 7256-
+- `artifacts/small-lecturer/question-image-m0-silver24-20260902-r6/report.json`：0+ / 5422-
+- `artifacts/small-lecturer/question-image-m0-silver24-20260821-r5/report.json`：0+ / 5306-
+- `artifacts/small-lecturer/question-image-m0-silver24-20260821-r3/report.json`：0+ / 5305-
+- `artifacts/small-lecturer/question-image-m0-silver24-20260821-r4/report.json`：0+ / 5305-
 - `edu_agent/app/agents/small_lecturer/agent.py`：0+ / 4299-
 - `uv.lock`：570+ / 3145-
 - `edu_agent/app/skills/session_service.py`：0+ / 3698-
 - `edu_agent/app/teaching_context/compiler.py`：0+ / 3477-
 - `edu_agent/app/api/routes_conversations.py`：0+ / 2794-
+- `artifacts/question-ingestion/evals/step23-gate-check/render_quality_report.json`：0+ / 2633-
+- `artifacts/question-ingestion/source-index/example-pdf-operator-source-index-20260729/metadata_review_worklist.jsonl`：0+ / 2585-
 - `edu_agent/app/evals/small_lecturer/prompt_lab.py`：0+ / 2435-
 - `edu_agent/app/models/gateway.py`：0+ / 2333-
 - `edu_agent/app/storage/repositories/teaching_contexts.py`：0+ / 2147-
@@ -73,15 +83,7 @@
 - `edu_agent/app/pdf_question_crops/boundary_locators/unlimited_component_v1.py`：0+ / 2130-
 - `edu_agent/app/storage/repositories/access_control.py`：0+ / 2129-
 - `edu_agent/app/storage/repositories/prompt_lab.py`：0+ / 2126-
-- `edu_agent/app/api/admin/routes_prompt_lab.py`：0+ / 2125-
-- `edu_agent/app/pdf_question_crops/boundary_locators/runtime/openapi_compatible_presentation_helpers.py`：0+ / 2111-
-- `edu_agent/app/pdf_question_crops/boundary_locators/runtime/run_page_evidence_mvp.py`：0+ / 2099-
-- `edu_agent/app/evals/small_lecturer/prompt_lab_task_runtime.py`：0+ / 2072-
-- `edu_agent/app/evals/small_lecturer/prompt_lab_paired_evaluation.py`：0+ / 2043-
-- `edu_agent/app/evals/small_lecturer/runtime.py`：0+ / 2041-
-- `edu_agent/app/pdf_question_crops/boundary_locators/runtime/run_openapi_compatible.py`：0+ / 1965-
-- `edu_agent/app/evals/small_lecturer/prepared_question_candidate.py`：0+ / 1954-
-- 另有 1307 项未展开。
+- 另有 1598 项未展开。
 
 ## Commit 证据
 
@@ -94,4 +96,4 @@
 ## 证据来源
 
 - 代码仓库：`/Users/linsuchang/Desktop/work/edu-agent`
-- 决策审视：`85_运行记录/决策审视-edu-agent-2026-09-28-2034.md`
+- 决策审视：`85_运行记录/决策审视-edu-agent-2026-12-06-1800.md`

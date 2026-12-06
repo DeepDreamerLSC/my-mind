@@ -3,7 +3,7 @@
 记录类型: 决策审视
 项目: edu-agent
 项目键: edu-agent
-生成时间: 2026-09-28 20:34:20 +0800
+生成时间: 2026-12-06 18:00:37 +0800
 审视模型建议: gpt-5.4 / xhigh
 最高风险: 高
 建议动作: 把任务清单压缩成 3 个以内的本周最小动作。
@@ -18,7 +18,7 @@
 - 风险等级：高
 - 结论：需要先收敛方向和工作区，再继续扩大实现。
 - 近期 commit：5
-- 工作区改动：1339
+- 工作区改动：1631
 - 项目文件：7
 - 自动修改项目文件：否
 
@@ -38,7 +38,8 @@
 
 - 任务清单未完成项较多，容易把忙碌误认为推进。
 - 后端代码有变化但测试证据不足，可能提前进入功能扩张。
-- 工作区已有 1339 个未提交改动，当前决策横跨多个批次。
+- 运行产物进入工作区，容易把样例输出误认为交付质量。
+- 工作区已有 1631 个未提交改动，当前决策横跨多个批次。
 - 近期已有 commit 但工作区仍未闭合，项目结论可能跨越多个未复核上下文。
 
 ## 机会成本
@@ -53,7 +54,7 @@
 
 ## 现在先别做
 
-- 暂时不要把新增报告数量当作项目质量。
+- 不要把 artifact 数量当作质量门禁；只保留可复核样例和验证结论。
 
 ## OpenClaw 可提醒问题
 
@@ -63,7 +64,8 @@
 ## 证据概览
 
 - 后端：1327 项
-- 其他：7 项
+- 运行产物：291 项
+- 其他：8 项
 - 配置：5 项
 
 ## Commit 证据
@@ -76,32 +78,32 @@
 
 ## 工作区样例
 
-- `M` `configs/model_registry.prompt-lab-debug-tutor.yaml`
-- `M` `configs/model_registry.test-vision.yaml`
-- `M` `configs/model_runtime.test.yaml`
-- `M` `edu_agent/__init__.py`
-- `D` `edu_agent/app/__init__.py`
-- `D` `edu_agent/app/admin/__init__.py`
-- `D` `edu_agent/app/admin/access_control_schemas.py`
-- `D` `edu_agent/app/admin/alert_state.py`
-- `D` `edu_agent/app/admin/assets/login.html`
-- `D` `edu_agent/app/admin/audit.py`
-- `D` `edu_agent/app/admin/auth.py`
-- `D` `edu_agent/app/admin/capabilities.py`
-- `D` `edu_agent/app/admin/capabilities_registry.py`
-- `D` `edu_agent/app/admin/conversation_governance_capabilities.py`
-- `D` `edu_agent/app/admin/data_scope.py`
-- `D` `edu_agent/app/admin/identity_schemas.py`
-- `D` `edu_agent/app/admin/local_session.py`
-- `D` `edu_agent/app/admin/prepared_question_read_access.py`
-- `D` `edu_agent/app/admin/schemas.py`
-- `D` `edu_agent/app/admin/services/__init__.py`
-- 另有 1319 项未展开。
+- `D` `artifacts/README.md`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/classification-summary.json`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/coverage-report.md`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/dataset-card.md`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/discovery-pool.jsonl`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/expansion-candidates.json`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/silver-v0-development.json`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/silver-v0-reserved.json`
+- `D` `artifacts/dataset-preparation/pujia-grade6-oss-silver-v0/source-summary.json`
+- `D` `artifacts/question-image-generation/asset-edit-readiness/20260622T154849Z-qwen-asset-edit-constrained-composite/question_asset_edit_publish_policy_decision.json`
+- `D` `artifacts/question-image-generation/content-patch-gate-sample/question_image_content_patch_gate_report.json`
+- `D` `artifacts/question-image-generation/content-patch-gate-sample/question_image_content_patch_gate_summary.md`
+- `D` `artifacts/question-image-generation/stage-rank-sample/question_image_model_comparison_report.json`
+- `D` `artifacts/question-image-generation/stage-rank-sample/question_image_model_comparison_summary.md`
+- `D` `artifacts/question-ingestion/bootstrap/ci/pr-ci-smoke/gate_job_report.json`
+- `D` `artifacts/question-ingestion/bootstrap/ci/pr-ci-smoke/gate_job_summary.md`
+- `D` `artifacts/question-ingestion/bootstrap/ci/pr-ci-smoke/step2/model_capability_report.json`
+- `D` `artifacts/question-ingestion/bootstrap/ci/pr-ci-smoke/step2/model_capability_summary.md`
+- `D` `artifacts/question-ingestion/bootstrap/ci/pr-ci-smoke/step345/front_matter_filter_summary.json`
+- `D` `artifacts/question-ingestion/bootstrap/ci/pr-ci-smoke/step345/front_matter_filter_summary.md`
+- 另有 1611 项未展开。
 
 ## 证据来源
 
-- 项目进展巡检: `85_运行记录/项目进展巡检-edu-agent-2026-09-28-2034.md`
-- 建议分析: `85_运行记录/建议分析-2026-09-28-0715-2.md`
+- 项目进展巡检: `85_运行记录/项目进展巡检-edu-agent-2026-12-06-1800.md`
+- 建议分析: `85_运行记录/建议分析-2026-09-29-0714-2.md`
 - 项目文件: `10_项目/edu-agent/任务清单.md`
 - 项目文件: `10_项目/edu-agent/决策记录.md`
 - 项目文件: `10_项目/edu-agent/问题清单.md`
