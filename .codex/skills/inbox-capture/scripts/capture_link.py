@@ -4220,12 +4220,16 @@ def xiaohongshu_tags(note: dict[str, Any], description: str) -> list[str]:
     return tags
 
 
+XHS_SITE_TITLE = "小红书 - 你的生活兴趣社区"  # 登录页和站点首页的标题，不是笔记标题。
+# 公开页没拿到笔记本身时，标题只剩站点名或占位词；这些不算标题。
+XHS_WEAK_TITLES = {"", "小红书笔记", XHS_SITE_TITLE}
+
+
 def xiaohongshu_page_info(url: str) -> tuple[dict[str, Any] | None, str | None]:
     try:
         html, final_url = fetch_html(url, headers=XHS_DESKTOP_HEADERS)
     except Exception as exc:  # noqa: BLE001
         return None, f"小红书公开页读取失败：{exc!r}"
-
     metadata = html_metadata(html)
     state = script_assignment_json(html, "window.__INITIAL_STATE__")
     note = xiaohongshu_note_from_state(state or {}) or {}
@@ -4252,8 +4256,13 @@ def xiaohongshu_page_info(url: str) -> tuple[dict[str, Any] | None, str | None]:
     image_count = len(note.get("imageList") or []) if isinstance(note.get("imageList"), list) else ""
     tags = xiaohongshu_tags(note, description)
 
-    if not any([title, description, author, thumbnail, note_id]):
-        return None, "小红书公开页未暴露可用基础信息"
+    # 未登录访问作品页常被跳到登录页，页面只剩站点名和站点图标。按页面里有没有笔记来判断是否解析成功，
+    # 不看落点地址：同一个链接有时落在作品页、有时落在登录页，而登录页偶尔也带着笔记数据。
+    has_note = bool(note.get("noteId") or note.get("desc") or note.get("title") or user.get("nickname") or note.get("imageList"))
+    if not has_note and (metadata.get("og:title") or "").strip() in {"", XHS_SITE_TITLE}:
+        if urlparse(final_url).path.startswith("/login"):
+            return None, "小红书公开页跳转到了登录页（未登录看不到笔记内容），公开页解析不可用。"
+        return None, "小红书公开页没有暴露笔记内容（可能需要登录、笔记已删除或访问受限）。"
 
     return {
         "id": note_id,
@@ -4460,6 +4469,9 @@ def xiaohongshu_xhs_fallback(
     if xhs_info is not None:
         info = merge_info(info, xhs_info) or xhs_info
         info["xhs_used"] = True
+        # 合并是先到先得：公开页留下的站点名会占住标题。自建服务拿到真实标题时以它为准。
+        if str(info.get("title") or "").strip() in XHS_WEAK_TITLES and str(xhs_info.get("title") or "").strip() not in XHS_WEAK_TITLES:
+            info["title"] = xhs_info["title"]
         # 图集以服务全量列表为准（公开页可能只暴露部分图片）。
         if xhs_info.get("image_urls"):
             info["image_urls"] = list(xhs_info["image_urls"])

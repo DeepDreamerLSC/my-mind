@@ -535,6 +535,86 @@ class CaptureXhsServiceTest(unittest.TestCase):
         self.assertIn("- 时长：06:40", note)
         self.assertIn("内容质量: 需继续解析", note)
 
+    def test_login_redirect_counts_as_a_failed_public_page(self) -> None:
+        """未登录访问作品页会被跳到登录页：页面只剩站点名和站点图标，不能当成解析成功。"""
+        login_html = (
+            "<html><head><title>小红书 - 你的生活兴趣社区</title>"
+            "<meta property='og:image' content='https://picasso-static.xiaohongshu.com/logo.png'></head><body></body></html>"
+        )
+        login_url = "https://www.xiaohongshu.com/login?redirectPath=http%3A%2F%2Fwww.xiaohongshu.com%2Fdiscovery%2Fitem%2F65f1a2b3000000005678efab"
+        with mock.patch.object(self.capture, "fetch_html", return_value=(login_html, login_url)):
+            page_info, page_error = self.capture.xiaohongshu_page_info(NOTE_URL)
+        shell_html = "<html><head><title>小红书 - 你的生活兴趣社区</title></head><body></body></html>"
+        with mock.patch.object(self.capture, "fetch_html", return_value=(shell_html, NOTE_URL)):
+            _, shell_error = self.capture.xiaohongshu_page_info(NOTE_URL)
+
+        self.assertIsNone(page_info)
+        self.assertIn("跳转到了登录页", page_error)
+        self.assertIn("没有暴露笔记内容", shell_error)
+
+    def test_note_data_is_used_whatever_the_landing_url(self) -> None:
+        """同一个链接有时落在作品页、有时落在登录页，而登录页偶尔也带着笔记数据：按页面里有没有笔记来判断。"""
+        note_html = (
+            "<html><head><title>页面里带的笔记标题 - 小红书</title></head><body><script>"
+            'window.__INITIAL_STATE__={"note":{"noteDetailMap":{"65f1a2b3000000005678efab":{"note":{'
+            '"noteId":"65f1a2b3000000005678efab","title":"页面里带的笔记标题","desc":"笔记文案","type":"normal",'
+            '"time":1760000000,"user":{"nickname":"作者","userId":"5ff0e6410000000001008400"},'
+            '"imageList":[{"infoList":[{"url":"https://ci.xiaohongshu.test/pic-1.jpg"}]}]'
+            "}}}}};</script></body></html>"
+        )
+        login_url = "https://www.xiaohongshu.com/login?redirectPath=http%3A%2F%2Fwww.xiaohongshu.com%2Fexplore%2F65f1a2b3000000005678efab"
+        for final_url in (NOTE_URL, login_url):
+            with self.subTest(final_url=final_url), mock.patch.object(self.capture, "fetch_html", return_value=(note_html, final_url)):
+                page_info, page_error = self.capture.xiaohongshu_page_info(NOTE_URL)
+
+            self.assertIsNone(page_error)
+            self.assertEqual("页面里带的笔记标题", page_info["title"])
+            self.assertEqual("65f1a2b3000000005678efab", page_info["id"])
+            self.assertEqual("作者", page_info["uploader"])
+            self.assertEqual(["https://ci.xiaohongshu.test/pic-1.jpg"], page_info["image_urls"])
+
+    def test_service_title_replaces_the_generic_site_title(self) -> None:
+        """公开页只留下站点名当标题时，自建服务拿到的真实标题优先；公开页标题正常时不动。"""
+        fake_xhs = FakeXhsClient(detail_result=self._video_detail(title="决定命运的不是努力，而是在系统中的位置"))
+        site_page = {
+            "id": "65f1a2b3000000005678efab",
+            "title": "小红书 - 你的生活兴趣社区",
+            "description": "",
+            "webpage_url": NOTE_URL,
+            "original_url": NOTE_URL,
+            "extractor_key": "XiaoHongShu HTML",
+            "parse_tool": "公开页面 HTML",
+            "platform_meta": {},
+        }
+        with mock.patch.object(self.capture, "xhs_client", fake_xhs):
+            replaced, error = self.capture.xiaohongshu_xhs_fallback(NOTE_URL, dict(site_page), "Unsupported URL")
+            kept, _ = self.capture.xiaohongshu_xhs_fallback(NOTE_URL, {**site_page, "title": "公开页里的真实标题"}, None)
+
+        self.assertIsNone(error)
+        self.assertEqual("决定命运的不是努力，而是在系统中的位置", replaced["title"])
+        self.assertEqual("公开页里的真实标题", kept["title"])
+
+    def test_login_redirected_capture_keeps_the_real_title_and_link(self) -> None:
+        detail = self._video_detail(title="决定命运的不是努力，而是在系统中的位置")
+        detail["作品时长"] = 400
+        fake_xhs = FakeXhsClient(detail_result=detail)
+        run_yt_dlp = mock.patch.object(self.capture, "run_yt_dlp", return_value=(None, "Unsupported URL"))
+        page = mock.patch.object(self.capture, "xiaohongshu_page_info", return_value=(None, "小红书公开页跳转到了登录页（未登录看不到笔记内容），公开页解析不可用。"))
+        xhs_patched = mock.patch.object(self.capture, "xhs_client", fake_xhs)
+        download = mock.patch.object(self.capture, "download_ocr_image")
+        paddle = mock.patch.object(self.capture, "run_paddle_text_ocr", side_effect=fake_paddle_text_ocr)
+        extract = mock.patch.object(self.capture, "extract_audio")
+        with run_yt_dlp, page, xhs_patched, download, paddle, extract:
+            path = self.capture.capture_url(self.url, self.inbox)
+            note = path.read_text(encoding="utf-8")
+
+        self.assertEqual(f"{self.capture.now_date()} 小红书 - 决定命运的不是努力，而是在系统中的位置.md", path.name)
+        self.assertIn("标题: 决定命运的不是努力，而是在系统中的位置", note)
+        self.assertIn('来源链接: "https://www.xiaohongshu.com/explore/65f1a2b3000000005678efab"', note)
+        self.assertNotIn("小红书 - 你的生活兴趣社区", note)
+        self.assertIn("解析状态: 已解析", note)
+        self.assertIn("跳转到了登录页", note)
+
     def test_unknown_kind_skips_transcription_and_stays_needs_more_parsing(self) -> None:
         fake_xhs = FakeXhsClient(
             detail_result={
