@@ -5,16 +5,16 @@
 作品类型来源: 启发式
 模态覆盖: 文案=完整 | 图片OCR=12/12 | 转写=不适用 | 画面解析=未开始
 来源平台: 小红书
-标题: 小红书 - 你的生活兴趣社区
+标题: 公司内部聊了一下午 Personal Agent，会后我只留下这 23 条
 作者或频道: 海云日记
 作者编号: 646f817e000000001c02a018
 发布时间: 2026-11-25
 捕获时间: "2026-12-01 07:43:08 +0800"
-来源链接: "https://www.xiaohongshu.com/login?redirectPath=http%3A%2F%2Fwww.xiaohongshu.com%2Fdiscovery%2Fitem%2F6b06f5e4000000001601b4f4%3Fapp_platform%3Dharmony%26app_version%3D9.55.0%26share_from_user_hidden%3Dtrue%26xsec_source%3Dapp_share%26type%3Dnormal%26xsec_token%3DCBcj9W78vojFruwD-ceD5LIzMWZ1qFwB_CQRqr9I4BvOg%3D%26author_share%3D1%26share_id%3D78c6f070bf0a48bc99ef65e643b91957%26track_code%3D8qbfZPYUTYZ%26exSource%3Dnull"
+来源链接: "https://www.xiaohongshu.com/explore/6b06f5e4000000001601b4f4"
 原始链接: "https://xhslink.cn/o/8qbfZPYUTYZ"
 内容编号: 6b06f5e4000000001601b4f4
 时长:
-封面图: "https://picasso-static.xiaohongshu.com/fe-platform/e6214e4fbfae2cf14d634d4296916e8a5eaefdf4.png"
+封面图: "https://ci.xiaohongshu.com/1040g0083280fo7u9mqcg5p3fg5v7580o874uuo0?imageView2/format/jpeg"
 视频媒体链接:
 图片素材数: 12
 点赞数: 142
@@ -54,7 +54,7 @@
 入库状态: 已生成候选
 ---
 
-# 小红书 - 你的生活兴趣社区
+# 公司内部聊了一下午 Personal Agent，会后我只留下这 23 条
 
 ## 基础信息
 
@@ -64,9 +64,9 @@
 - 作者主页：https://www.xiaohongshu.com/user/profile/646f817e000000001c02a018
 - 发布时间：2026-11-25
 - 时长：未知
-- 来源链接：https://www.xiaohongshu.com/login?redirectPath=http%3A%2F%2Fwww.xiaohongshu.com%2Fdiscovery%2Fitem%2F6b06f5e4000000001601b4f4%3Fapp_platform%3Dharmony%26app_version%3D9.55.0%26share_from_user_hidden%3Dtrue%26xsec_source%3Dapp_share%26type%3Dnormal%26xsec_token%3DCBcj9W78vojFruwD-ceD5LIzMWZ1qFwB_CQRqr9I4BvOg%3D%26author_share%3D1%26share_id%3D78c6f070bf0a48bc99ef65e643b91957%26track_code%3D8qbfZPYUTYZ%26exSource%3Dnull
+- 来源链接：https://www.xiaohongshu.com/explore/6b06f5e4000000001601b4f4
 - 内容编号：6b06f5e4000000001601b4f4
-- 缩略图：https://picasso-static.xiaohongshu.com/fe-platform/e6214e4fbfae2cf14d634d4296916e8a5eaefdf4.png
+- 缩略图：https://ci.xiaohongshu.com/1040g0083280fo7u9mqcg5p3fg5v7580o874uuo0?imageView2/format/jpeg
 - 解析状态：已解析
 - 内容质量：可推送
 - 质量门禁：已具备可读摘录，可进入分拣和前台阅读候选。
@@ -83,7 +83,7 @@ yt-dlp 解析失败：ERROR: Unsupported URL: https://www.xiaohongshu.com/login?
 
 ## 平台信息
 
-- 真实链接：https://www.xiaohongshu.com/login?redirectPath=http%3A%2F%2Fwww.xiaohongshu.com%2Fdiscovery%2Fitem%2F6b06f5e4000000001601b4f4%3Fapp_platform%3Dharmony%26app_version%3D9.55.0%26share_from_user_hidden%3Dtrue%26xsec_source%3Dapp_share%26type%3Dnormal%26xsec_token%3DCBcj9W78vojFruwD-ceD5LIzMWZ1qFwB_CQRqr9I4BvOg%3D%26author_share%3D1%26share_id%3D78c6f070bf0a48bc99ef65e643b91957%26track_code%3D8qbfZPYUTYZ%26exSource%3Dnull
+- 真实链接：https://www.xiaohongshu.com/explore/6b06f5e4000000001601b4f4
 - 笔记编号：6b06f5e4000000001601b4f4
 - 作者编号：646f817e000000001c02a018
 - 笔记类型：normal
@@ -607,6 +607,7 @@ intelligence，家普遍认为普通用户的回
 
 ## 分拣记录
 
+- 2026-12-08：标题补正。入箱时小红书公开页跳到了登录页，标题和文件名被写成了站点名“小红书 - 你的生活兴趣社区”；现按笔记首图里的完整标题（标题栏只存了前 20 个字）改为《公司内部聊了一下午 Personal Agent，会后我只留下这 23 条》，文件由 `2026-12-01 小红书 - 小红书 - 你的生活兴趣社区-2.md` 改名为 `2026-12-01 小红书 - 公司内部聊了一下午 Personal Agent，会后我只留下这 23 条.md`，来源链接和封面一并换成作品自己的。
 - 2026-12-01：已读图文（12 图 OCR 3498 字）。分类 AI应用/Personal Agent 设计。核心内容：AI 团队内部讨论的 23 条 Personal Agent 判断——交付质量+用户补做工作的双维评价、工作/生活分身分合、多 Agent 共享 context layer（Notion 案例）、主动性随情境分级、Memory 筛选与调用两头难、人×时间组织评测、回流数据态度反转与 Cursor 数据飞轮、风险话题交还主人决策。作者感触最深：第 10 条（任务状态持续更新）与第 14 条（记忆该不该用）。与 my-mind 系统设计高度同构（记忆筛选/任务推进/主动性分级），与 FDE 话题簇相邻，沉淀优先级高。
 
 ## 沉淀记录
@@ -615,4 +616,4 @@ intelligence，家普遍认为普通用户的回
 
 ## 原始链接
 
-https://www.xiaohongshu.com/login?redirectPath=http%3A%2F%2Fwww.xiaohongshu.com%2Fdiscovery%2Fitem%2F6b06f5e4000000001601b4f4%3Fapp_platform%3Dharmony%26app_version%3D9.55.0%26share_from_user_hidden%3Dtrue%26xsec_source%3Dapp_share%26type%3Dnormal%26xsec_token%3DCBcj9W78vojFruwD-ceD5LIzMWZ1qFwB_CQRqr9I4BvOg%3D%26author_share%3D1%26share_id%3D78c6f070bf0a48bc99ef65e643b91957%26track_code%3D8qbfZPYUTYZ%26exSource%3Dnull
+https://www.xiaohongshu.com/explore/6b06f5e4000000001601b4f4
