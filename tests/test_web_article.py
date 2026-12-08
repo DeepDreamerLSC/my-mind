@@ -470,7 +470,7 @@ class CaptureArticleNoteTest(unittest.TestCase):
             forced = self.capture.capture_url(ARTICLE_URL, self.inbox / "always", extract_content_mode="always", image_ocr=False)
         note = path.read_text(encoding="utf-8")
 
-        self.assertEqual("2026-12-06 blog.example.com - 长文章.md", path.name)
+        self.assertEqual(f"{self.capture.now_date()} blog.example.com - 长文章.md", path.name)
         self.assertIn("资料类型: 网页文章", note)
         self.assertIn("解析状态: 已解析", note)
         self.assertIn("内容质量: 可推送", note)
